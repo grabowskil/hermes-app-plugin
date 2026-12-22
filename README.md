@@ -90,7 +90,10 @@ Only one viewer at a time: a new stream closes the previous one with `{"type":"e
 The plugin relays messages without reading them; the helper's wire format and the input messages are in
 `docs/contract/display-targets.json` and the plan (`docs/plans/0025-host-display.md`).
 
+The app also sends `{"t":"max","px":n}` as text to set the new long edge for the running stream (the card and dock ask for 1280, full screen 1920). Hosts that do not know it ignore it.
+
 Deep links for Hermes to hand over: `hermes://display`, `hermes://display?app=<name>`, `hermes://display?target=<id>`.
+A link on its own line in a reply shows as a live card in the chat.
 
 Security: anyone holding the gateway's API key can see and control the desktop, including clicks and typed text. That is
 why the feature is off by default. Enable it only where that is acceptable.

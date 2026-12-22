@@ -324,7 +324,11 @@ func exitClean() -> Never {
 final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     struct Geo { var rect: CGRect; var title: String; var display: CGDirectDisplayID; var windows: [CGWindowID] = [] }
 
-    let target: String, maxEdge: CGFloat
+    let target: String
+    /// Only `poll` changes it (the one place that reconfigures the stream); `requestMax` queues a new value.
+    var maxEdge: CGFloat
+    let maxLock = NSLock()
+    var requestedMax: CGFloat?
     let flow = DispatchQueue(label: "flow")   // sample callbacks, flow control and encoding
     let ci = CIContext()
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -341,6 +345,17 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
         super.init()
         let parts = target.split(separator: ":", maxSplits: 1).map(String.init)
         if parts.count == 2 { kind = parts[0]; ident = parts[1] }
+    }
+
+    /// From stdin: a new long edge, clamped; applied by the next `poll`.
+    func requestMax(_ px: Int) {
+        maxLock.lock(); requestedMax = CGFloat(min(max(px, 640), 3840)); maxLock.unlock()
+    }
+
+    func takeMax() -> CGFloat? {
+        maxLock.lock(); defer { maxLock.unlock() }
+        let v = requestedMax; requestedMax = nil
+        return v
     }
 
     // MARK: flow control
@@ -496,7 +511,10 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
         input.setRect(g.rect)
         state(g)
         let k = key(g)
-        guard k != capKey else { return }
+        let wanted = takeMax()
+        let resized = wanted != nil && wanted != maxEdge
+        if let wanted { maxEdge = wanted }
+        guard k != capKey || resized else { return }
         capKey = k
         let known = content.displays.contains { $0.displayID == g.display }
             && g.windows.allSatisfy { id in content.windows.contains { $0.windowID == id } }
@@ -523,7 +541,11 @@ case "stream":
     Thread.detachNewThread {
         while let line = readLine() {
             guard let m = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
-            if m["t"] as? String == "ack" { s.ack() } else { input.q.async { input.handle(m) } }
+            switch m["t"] as? String {
+            case "ack": s.ack()
+            case "max": if let px = (m["px"] as? NSNumber)?.intValue { s.requestMax(px) }
+            default: input.q.async { input.handle(m) }
+            }
         }
         exitClean()   // stdin EOF
     }
