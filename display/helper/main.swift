@@ -64,6 +64,18 @@ func cgWins(_ o: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopEleme
     }
 }
 
+/// The window and what it opened: untitled windows (sheets, popovers) and menus of the same app in front of it.
+/// The minimum size skips the "being shared" pill macOS adds to a captured window. Empty when it is not on screen.
+func family(_ id: CGWindowID) -> [Win] {
+    let all = cgWins()
+    guard let i = all.firstIndex(where: { $0.id == id }) else { return [] }
+    let w = all[i]
+    return [w] + all[..<i].filter {
+        $0.pid == w.pid && $0.b.width >= 40 && $0.b.height >= 40
+            && ((100..<1000).contains($0.layer) || ($0.layer < 20 && $0.title.isEmpty && $0.b.intersects(w.b)))
+    }
+}
+
 func activeDisplays() -> [CGDirectDisplayID] {
     var ids = [CGDirectDisplayID](repeating: 0, count: 16)
     var n: UInt32 = 0
@@ -120,6 +132,7 @@ final class Input: @unchecked Sendable {
     func point(_ m: [String: Any]) -> CGPoint? {
         guard let x = (m["x"] as? NSNumber)?.doubleValue, let y = (m["y"] as? NSNumber)?.doubleValue else { return nil }
         lock.lock(); let r = rect; lock.unlock()
+        guard !r.isEmpty else { return nil }
         return CGPoint(x: r.minX + min(max(x, 0), 1) * r.width, y: r.minY + min(max(y, 0), 1) * r.height)
     }
 
@@ -143,7 +156,9 @@ final class Input: @unchecked Sendable {
     func isFront() -> Bool {
         guard let f = NSWorkspace.shared.frontmostApplication, pids.contains(f.processIdentifier) else { return false }
         guard let id = windowID else { return true }
-        return cgWins().first { $0.layer == 0 && pids.contains($0.pid) }?.id == id
+        let own = Set(family(id).map { $0.id })
+        guard let top = cgWins().first(where: { $0.layer == 0 && pids.contains($0.pid) && $0.b.width >= 40 && $0.b.height >= 40 }) else { return false }
+        return own.contains(top.id)
     }
 
     func bringToFront() {
@@ -178,11 +193,12 @@ final class Input: @unchecked Sendable {
         return false
     }
 
+    // No window there (the black area around an app, the menu bar, the Dock) or one of another app: no click.
     // The topmost window under the point must belong to the target app (a covering window would eat the click).
     // Layers from 1000 up are the cursor, shielding and screen overlays, which do not take clicks.
     func hit(_ p: CGPoint) -> Bool {
         if pids.isEmpty { return true }
-        guard let w = cgWins().first(where: { ((0..<20).contains($0.layer) || (100..<1000).contains($0.layer)) && $0.b.contains(p) }) else { return true }
+        guard let w = cgWins().first(where: { ((0..<20).contains($0.layer) || (100..<1000).contains($0.layer)) && $0.b.contains(p) }) else { return false }
         return pids.contains(w.pid)
     }
 
@@ -192,38 +208,46 @@ final class Input: @unchecked Sendable {
         "return": 36, "escape": 53, "tab": 48, "delete": 51, "forward_delete": 117, "space": 49, "up": 126, "down": 125,
         "left": 123, "right": 124, "home": 115, "end": 119, "page_up": 116, "page_down": 121]
 
-    func key(_ code: CGKeyCode, _ flags: CGEventFlags) {
-        for d in [true, false] {
-            let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: d)
-            e?.flags = flags
+    static let modifiers: [(CGEventFlags, CGKeyCode)] = [(.maskCommand, 55), (.maskShift, 56), (.maskAlternate, 58), (.maskControl, 59)]
+
+    /// One key with its modifiers pressed as real keys around it: virtual machines and simulators ignore the flags alone.
+    func key(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: [UniChar]? = nil) {
+        func post(_ c: CGKeyCode, _ down: Bool, _ f: CGEventFlags, _ t: [UniChar]? = nil) {
+            let e = CGEvent(keyboardEventSource: src, virtualKey: c, keyDown: down)
+            e?.flags = f
+            if let t = t { e?.keyboardSetUnicodeString(stringLength: t.count, unicodeString: t) }
             e?.post(tap: .cghidEventTap)
         }
+        let mods = Input.modifiers.filter { flags.contains($0.0) }
+        var held: CGEventFlags = []
+        for (f, c) in mods { held.insert(f); post(c, true, held) }
+        post(code, true, flags, text)
+        post(code, false, flags, text)
+        for (f, c) in mods.reversed() { held.remove(f); post(c, false, held) }
     }
 
-    func unicode(_ s: [UniChar], _ flags: CGEventFlags = []) {
-        for d in [true, false] {
-            let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: d)
-            e?.flags = flags
-            e?.keyboardSetUnicodeString(stringLength: s.count, unicodeString: s)
-            e?.post(tap: .cghidEventTap)
-        }
+    /// The character plus its key code: apps read the character, virtual machines and simulators the code.
+    func character(_ ch: String, _ flags: CGEventFlags = []) {
+        let hit = lookup(ch)
+        key(hit?.0 ?? 0, hit?.1 == true ? flags.union(.maskShift) : flags, Array(ch.utf16))
     }
 
     func type(_ s: String) {
-        var chunk: [UniChar] = []
-        func flush() { if !chunk.isEmpty { unicode(chunk); chunk = [] } }
-        for sc in s.unicodeScalars {
-            if sc == "\n" { flush(); key(36, []); continue }
-            if sc == "\t" { flush(); key(48, []); continue }
-            let u = Array(String(sc).utf16)   // a scalar is never split across chunks
-            if chunk.count + u.count > 20 { flush() }
-            chunk += u
+        for ch in s {
+            if ch == "\n" { key(36, []) } else if ch == "\t" { key(48, []) } else { character(String(ch)) }
         }
-        flush()
     }
 
     // Keycode (and whether shift is needed) that produces ch on the current ASCII-capable layout. TIS needs main.
+    var found: [String: (CGKeyCode, Bool)?] = [:]
     func lookup(_ ch: String) -> (CGKeyCode, Bool)? {
+        if let known = found[ch] { return known }
+        let hit = translate(ch)
+        found[ch] = .some(hit)
+        return hit
+    }
+
+    func translate(_ ch: String) -> (CGKeyCode, Bool)? {
         DispatchQueue.main.sync {
             guard let srcRef = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
                   let raw = TISGetInputSourceProperty(srcRef, kTISPropertyUnicodeKeyLayoutData) else { return nil }
@@ -281,7 +305,7 @@ final class Input: @unchecked Sendable {
             else if k.count == 1 {
                 if f.isEmpty { type(k) }
                 else if let (c, shift) = lookup(k) { if shift { f.insert(.maskShift) }; key(c, f) }
-                else { unicode(Array(k.utf16), f) }
+                else { character(k, f) }
             }
         default: break
         }
@@ -298,7 +322,7 @@ func exitClean() -> Never {
 // MARK: capture
 
 final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    struct Geo { var rect: CGRect; var title: String; var display: CGDirectDisplayID }
+    struct Geo { var rect: CGRect; var title: String; var display: CGDirectDisplayID; var windows: [CGWindowID] = [] }
 
     let target: String, maxEdge: CGFloat
     let flow = DispatchQueue(label: "flow")   // sample callbacks, flow control and encoding
@@ -308,7 +332,7 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     var pending: CVPixelBuffer?
     var stream: SCStream?
     var content: SCShareableContent!
-    var scWindow: SCWindow?, scApp: SCRunningApplication?
+    var scApp: SCRunningApplication?
     var kind = "", ident = "", appName = ""
     var capKey = "", lastState = ""
 
@@ -357,38 +381,50 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
             guard let id = CGDirectDisplayID(ident), let i = activeDisplays().firstIndex(of: id) else { return nil }
             return Geo(rect: CGDisplayBounds(id), title: "Display \(i + 1)", display: id)
         case "window":
-            guard let id = CGWindowID(ident), let w = cgWins([.optionIncludingWindow], id).first(where: { $0.id == id }) else { return nil }
+            guard let id = CGWindowID(ident) else { return nil }
+            let ws = family(id)
+            guard let w = ws.first, let (r, d) = onDisplay(ws) else { return nil }
             let app = NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? ""
-            return Geo(rect: w.b, title: w.title.isEmpty ? app : w.title, display: 0)
+            return Geo(rect: r, title: w.title.isEmpty ? app : w.title, display: d, windows: ws.map { $0.id }.sorted())
         default:
             let p = pids
             let ws = cgWins().filter { p.contains($0.pid) && ($0.layer == 0 || $0.layer >= 100) && $0.b.width >= 40 && $0.b.height >= 40 }
-            guard let first = ws.first else { return nil }
-            let u = ws.dropFirst().reduce(first.b) { $0.union($1.b) }
-            let mid = CGPoint(x: u.midX, y: u.midY)
-            let ds = activeDisplays()
-            guard let d = ds.first(where: { CGDisplayBounds($0).contains(mid) }) ?? ds.first else { return nil }
-            let r = u.intersection(CGDisplayBounds(d))
-            return r.isNull || r.isEmpty ? nil : Geo(rect: r, title: appName, display: d)
+            return onDisplay(ws).map { Geo(rect: $0.0, title: appName, display: $0.1) }
         }
+    }
+
+    /// Union of the windows, cut to the display their middle is on.
+    func onDisplay(_ ws: [Win]) -> (CGRect, CGDirectDisplayID)? {
+        guard let first = ws.first else { return nil }
+        let u = ws.dropFirst().reduce(first.b) { $0.union($1.b) }
+        let mid = CGPoint(x: u.midX, y: u.midY)
+        let ds = activeDisplays()
+        guard let d = ds.first(where: { CGDisplayBounds($0).contains(mid) }) ?? ds.first else { return nil }
+        let r = u.intersection(CGDisplayBounds(d))
+        return r.isNull || r.isEmpty ? nil : (r, d)
     }
 
     func build(_ g: Geo) -> (SCContentFilter, SCStreamConfiguration)? {
         let c = SCStreamConfiguration()
         let filter: SCContentFilter
+        func crop() {
+            let o = CGDisplayBounds(g.display).origin
+            c.sourceRect = g.rect.offsetBy(dx: -o.x, dy: -o.y)
+        }
         switch kind {
         case "display":
             guard let d = content.displays.first(where: { $0.displayID == g.display }) else { return nil }
             filter = SCContentFilter(display: d, excludingWindows: [])
         case "window":
-            guard let w = scWindow else { return nil }
-            filter = SCContentFilter(desktopIndependentWindow: w)
-            c.ignoreShadowsSingleWindow = true   // frame == window bounds, so input maps exactly
+            // Not desktopIndependentWindow: it rescales the frame when a sheet opens, and clicks would miss.
+            guard let d = content.displays.first(where: { $0.displayID == g.display }) else { return nil }
+            filter = SCContentFilter(display: d, including: content.windows.filter { g.windows.contains($0.windowID) })
+            c.ignoreShadowsDisplay = true
+            crop()
         default:
             guard let d = content.displays.first(where: { $0.displayID == g.display }), let a = scApp else { return nil }
             filter = SCContentFilter(display: d, including: [a], exceptingWindows: [])
-            let o = CGDisplayBounds(g.display).origin
-            c.sourceRect = g.rect.offsetBy(dx: -o.x, dy: -o.y)
+            crop()
         }
         let scale = CGFloat(SCShareableContent.info(for: filter).pointPixelScale)
         let f = min(1, maxEdge / (max(g.rect.width, g.rect.height) * scale))
@@ -424,7 +460,6 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
         case "display": if CGDirectDisplayID(ident) == nil { fail("Unknown display.") }
         case "window":
             guard let id = CGWindowID(ident), let w = content.windows.first(where: { $0.windowID == id }) else { fail("That window is not available.") }
-            scWindow = w
             input.windowID = id
             if let pid = w.owningApplication?.processID { input.pids = [pid] }
         case "app":
@@ -452,21 +487,23 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
         }
     }
 
-    func key(_ g: Geo) -> String { kind == "app" ? "\(g.rect)\(g.display)" : "\(g.rect.size)" }
+    func key(_ g: Geo) -> String { kind == "display" ? "\(g.rect.size)" : "\(g.rect)\(g.display)\(g.windows)" }
 
     func poll() async {
         guard let g = geometry() else {
-            fail(kind == "app" ? "\(appName) has no open window any more." : "The \(kind) was closed.")
+            fail(kind == "app" ? "\(appName) has no open window any more." : "The \(kind) was closed or minimised.")
         }
         input.setRect(g.rect)
         state(g)
         let k = key(g)
         guard k != capKey else { return }
         capKey = k
-        if kind == "app", content.displays.first(where: { $0.displayID == g.display }) == nil,
+        let known = content.displays.contains { $0.displayID == g.display }
+            && g.windows.allSatisfy { id in content.windows.contains { $0.windowID == id } }
+        if !known,
            let c = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) { content = c }
         guard let (f, c) = build(g) else { return }
-        if kind == "app" { try? await stream?.updateContentFilter(f) }
+        if kind != "display" { try? await stream?.updateContentFilter(f) }
         try? await stream?.updateConfiguration(c)
     }
 }
