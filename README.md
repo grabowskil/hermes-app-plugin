@@ -70,6 +70,31 @@ session) are read-only: a run is refused with `409 {"error":"live_elsewhere","op
 
 Shapes: `docs/contract/agents-*.json` and `agents-run-events.sse`.
 
+## Host display
+
+Under `/app/v1/display` (feature `display`, announced only when enabled) the app shows and controls the screen of
+the Mac that runs Hermes: the whole display, one app, or one window. Off unless the host sets
+`HERMES_APP_DISPLAY=1` (macOS only). The helper is `plugin/display/helper/main.swift`, compiled with `swiftc -O`
+on first use (or at startup) into `<HERMES_APP_DATA_DIR>/display/`; it needs the Xcode Command Line Tools.
+
+Permissions: grant **Screen Recording** and **Accessibility** to the program that starts the gateway (macOS
+attributes both to the process that launched it, not to the helper). Without Screen Recording the frames are blank;
+without Accessibility no input is delivered.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /display/targets` | `{"permissions", "locked", "displays", "apps"}`: displays, running apps and their windows, sizes in points. `404 {"error":"display disabled"}` when off, `503 {"error"}` when the helper is missing, failed or timed out. |
+| `GET /display/stream?target=<id>&max=<px>` | WebSocket. `target` is `display:<n>`, `window:<n>` or `app:<bundle id>`; `max` is the long edge in pixels (default 1920, clamped to 640 to 3840). Binary messages are JPEG frames, text messages are `state`, `error` and helper messages. The app acks each frame and sends input (`move`, `click`, `down`, `drag`, `up`, `scroll`, `text`, `key`) as JSON text. A bad `target` or `max` is `400` before the upgrade. |
+
+Only one viewer at a time: a new stream closes the previous one with `{"type":"error","message":"Opened on another device"}`.
+The plugin relays messages without reading them; the helper's wire format and the input messages are in
+`docs/contract/display-targets.json` and the plan (`docs/plans/0025-host-display.md`).
+
+Deep links for Hermes to hand over: `hermes://display`, `hermes://display?app=<name>`, `hermes://display?target=<id>`.
+
+Security: anyone holding the gateway's API key can see and control the desktop, including clicks and typed text. That is
+why the feature is off by default. Enable it only where that is acceptable.
+
 ## Share actions
 
 Optional `<HERMES_HOME>/hermes_app/share_actions.yaml`; without it the chooser has no host actions and the app
@@ -156,6 +181,7 @@ What a user should know before installing (Hermes catalog rule 13):
 - Writes uploads to `~/.hermes/uploads/`. Voice requests write audio to the system temp folder for the length of one request.
 - Stores notices and device tokens in `~/.hermes/hermes_app/` (`notices.jsonl`, `devices.json`, `widget_devices.json`; override the folder with `HERMES_APP_DATA_DIR`).
 - Keeps the agent's todo lists in memory.
+- Host display (off unless `HERMES_APP_DISPLAY=1`): starts a local helper that captures the screen and posts clicks and keys. It compiles the helper with `swiftc` and makes no network calls for it.
 - The plugin itself makes no network calls, runs no shell commands, starts no background processes, sends no telemetry.
   Voice requests run Hermes's speech tools, which call the speech-to-text and text-to-speech providers you configure
   (edge TTS reaches Microsoft's speech service; a cloud STT provider receives the audio).

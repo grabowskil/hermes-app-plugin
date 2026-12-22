@@ -2,7 +2,7 @@ manifest_version: 2
 name: hermes_app
 label: Hermes App
 kind: platform
-version: 2.13.0
+version: 2.14.0
 description: >
   Server side of the Hermes iOS app. Stores gateway and cron notices (a no_agent cron run also becomes
   a chat session in state.db; a cron notice carries the session of its run; a cron session you reply in becomes a session of the replying platform), serves them with
@@ -10,6 +10,7 @@ description: >
   own tools) and site credential routes under /app/v1 on the API server's port, limits tool calls per turn (quick or deep mode), and prints
   a pairing QR code (hermes app pair). The app_board_publish tool and board skill let Hermes compose the app's Playground board (served at /board). Site credentials are API keys, OAuth tokens (Google, eBay and other providers, listed at /sites/providers) or cookie logins.
   Lists, follows, continues and starts local Claude Code sessions (agent sessions under /agents, run through the claude CLI on the host).
+  Optionally shows and controls the host Mac's screen (display routes under /display, off unless HERMES_APP_DISPLAY=1).
   Receives no inbound messages. Makes network calls only to sites you add (login checks, OAuth token
   exchange). May start a local Chrome on the host for host logins.
 author: Lennart Grabowski
@@ -31,6 +32,10 @@ optional_env:
   - name: HERMES_APP_HOME_CHANNEL
     description: "Home channel id for gateway notices and cron delivery (any non-empty value, e.g. app)"
     prompt: "Home channel"
+    password: false
+  - name: HERMES_APP_DISPLAY
+    description: "set to 1 to let the app show and control this Mac's screen; needs Xcode Command Line Tools"
+    prompt: "Host display"
     password: false
 capabilities:
   provides_tools:
