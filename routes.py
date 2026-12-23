@@ -20,15 +20,15 @@ from aiohttp import web
 import json
 
 from .agents import routes as agents_routes
-from . import activity, board, budget, files, host_browser, model_options, profiles, search, share, site_oauth, site_providers, sites, stats, store, todos, transcript, upload, voice
+from . import activity, board, budget, files, host_browser, model_options, profiles, search, share, site_oauth, site_providers, sites, stats, store, time_zone, todos, transcript, upload, voice
 
 logger = logging.getLogger(__name__)
 
 PLUGIN = "hermes_app"
-VERSION = "2.13.0"
+VERSION = "2.15.0"
 MIN_APP = "1.0"  # oldest app build this plugin still serves
 FEATURES = ["notices", "devices", "upload", "search", "todos", "sites", "site_manage", "activity", "site_providers", "stats", "files",
-            "share_actions", "model_options", "board", "agents"]
+            "share_actions", "model_options", "board", "agents", "timezone"]
 PREFIX = "/app/v1"
 KEEPALIVE_KEY = web.AppKey("hermes_app_sites_keepalive", asyncio.Task)  # the keepalive task
 WIRED_KEY = web.AppKey("hermes_app_wired", bool)  # once-per-app guard
@@ -221,6 +221,24 @@ async def put_mode(request: web.Request) -> web.Response:
         return web.json_response({"mode": budget.set_mode(request.match_info["id"], mode)})
     except Exception:  # bad JSON, no mode, or a mode budget refuses
         return web.json_response({"error": "bad request"}, status=400)
+
+
+async def get_time_zone(request: web.Request) -> web.Response:
+    return web.json_response({"timezone": await asyncio.to_thread(time_zone.current)})
+
+
+async def put_time_zone(request: web.Request) -> web.Response:
+    try:
+        name = (await request.json())["timezone"]
+    except Exception:  # bad JSON or no timezone
+        return web.json_response({"error": "bad request"}, status=400)
+    try:
+        return web.json_response(await asyncio.to_thread(time_zone.set_zone, name))
+    except ValueError:
+        return web.json_response({"error": "bad request"}, status=400)
+    except Exception:
+        logger.exception("hermes_app: time zone change failed")
+        return web.json_response({"error": "time zone failed"}, status=500)
 
 
 async def get_sites(request: web.Request) -> web.Response:
@@ -554,6 +572,8 @@ def wire(app: web.Application, adapter) -> None:
         ("GET", "/sessions/{id}/activity", get_activity),
         ("GET", "/sessions/{id}/messages", get_messages),
         ("PUT", "/sessions/{id}/mode", put_mode),
+        ("GET", "/timezone", get_time_zone),
+        ("PUT", "/timezone", put_time_zone),
         ("GET", "/sites", get_sites),
         ("GET", "/sites/providers", get_site_providers),
         ("PUT", "/sites/{id}/session", put_site_session),

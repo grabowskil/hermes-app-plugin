@@ -2,7 +2,7 @@ manifest_version: 2
 name: hermes_app
 label: Hermes App
 kind: platform
-version: 2.13.0
+version: 2.15.0
 description: >
   Server side of the Hermes iOS app. Stores gateway and cron notices (a no_agent cron run also becomes
   a chat session in state.db; a cron notice carries the session of its run; a cron session you reply in becomes a session of the replying platform), serves them with
@@ -12,6 +12,7 @@ description: >
   Lists, follows, continues and starts local Claude Code sessions (agent sessions under /agents, run through the claude CLI on the host).
   Receives no inbound messages. Makes network calls only to sites you add (login checks, OAuth token
   exchange). May start a local Chrome on the host for host logins.
+  Sets Hermes' time zone (and re-anchors recurring cron jobs) when the app reports a new one.
 author: Lennart Grabowski
 license: MIT
 homepage: https://github.com/grabowskil/hermes-app-plugin
