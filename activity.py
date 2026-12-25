@@ -15,6 +15,7 @@ import threading
 import time
 
 from . import budget
+from .accounts import prompts
 
 log = logging.getLogger(__name__)
 
@@ -148,8 +149,9 @@ def snapshot(session_id: str) -> dict:
             "started_at": rec.get("started_at"),
             "updated_at": rec.get("updated_at"),
             "mode": budget.get_mode(session_id),
+            "prompt": prompts.current(session_id),
         }
     except Exception:
         log.exception("hermes_app: could not read activity")
         return {"active": False, "kind": None, "run_id": None, "api_calls": 0, "tool_calls": 0,
-                "tokens_in": 0, "tokens_out": 0, "started_at": None, "updated_at": None, "mode": budget.DEFAULT_MODE}
+                "tokens_in": 0, "tokens_out": 0, "started_at": None, "updated_at": None, "mode": budget.DEFAULT_MODE, "prompt": None}

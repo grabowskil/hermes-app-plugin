@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 from gateway.config import Platform
 from gateway.platforms.base import BasePlatformAdapter, SendResult
 
+from .accounts import browser, confirm, prompts, vault
 from . import activity, board, budget, cron_sessions, pair, profiles, routes, store, time_zone, todos
 
 logger = logging.getLogger(__name__)
@@ -111,6 +112,24 @@ def _env_enablement() -> Optional[dict]:
     return {"home_channel": {"chat_id": home, "name": "Hermes App"}}
 
 
+def _register_accounts(ctx) -> None:
+    """Vault, signed-in browser and confirmations (opt-in, ``HERMES_APP_ACCOUNTS=1``)."""
+    if not browser.enabled():
+        return
+    ctx.register_tool(
+        name=confirm.TOOL,
+        toolset="hermes_app",
+        schema=confirm.SCHEMA,
+        handler=confirm.handle,
+        description=confirm.SCHEMA["description"],
+        emoji="✅",
+    )
+    prompts.set_emitter(lambda payload: ctx.emit("prompt", payload))
+    vault.install_prompt_bridge()
+    for callback in (vault.on_pre_tool_call, confirm.on_pre_tool_call, browser.on_pre_tool_call):
+        ctx.register_hook("pre_tool_call", callback)
+
+
 def register(ctx) -> None:
     global _ctx
     _ctx = ctx
@@ -154,6 +173,7 @@ def register(ctx) -> None:
         ("transform_tool_result", budget.on_transform_tool_result),
     ):
         ctx.register_hook(hook, callback)
+    _register_accounts(ctx)
     profiles.configure_store(store.DATA_DIR)
     catalog_provider = profiles.discover_catalog
     ctx.register_middleware(

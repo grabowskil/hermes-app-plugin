@@ -19,6 +19,7 @@ from aiohttp import web
 
 import json
 
+from .accounts import browser as accounts_browser, routes as accounts_routes
 from .agents import routes as agents_routes
 from .display import routes as display_routes, runner as display_runner
 from . import activity, board, budget, files, host_browser, model_options, profiles, search, share, site_oauth, site_providers, sites, stats, store, time_zone, todos, transcript, upload, voice
@@ -26,7 +27,7 @@ from . import activity, board, budget, files, host_browser, model_options, profi
 logger = logging.getLogger(__name__)
 
 PLUGIN = "hermes_app"
-VERSION = "2.16.0"
+VERSION = "2.17.0"
 MIN_APP = "1.0"  # oldest app build this plugin still serves
 FEATURES = ["notices", "devices", "upload", "search", "todos", "sites", "site_manage", "activity", "site_providers", "stats", "files",
             "share_actions", "model_options", "board", "agents", "timezone"]
@@ -64,7 +65,7 @@ def _authed(adapter, handler):
 
 async def capabilities(request: web.Request) -> web.Response:
     voice_features = await asyncio.get_running_loop().run_in_executor(None, voice.features)
-    features = FEATURES + voice_features + (["host_login"] if host_browser.available() else []) + (["display"] if display_runner.available() else [])
+    features = FEATURES + voice_features + (["host_login"] if host_browser.available() else []) + (["display"] if display_runner.available() else []) + (["vault"] if accounts_browser.enabled() else [])
     return web.json_response({"plugin": PLUGIN, "version": VERSION, "min_app": MIN_APP, "features": features})
 
 
@@ -594,6 +595,8 @@ def wire(app: web.Application, adapter) -> None:
         app.router.add_route(method, PREFIX + path, _authed(adapter, handler))
     agents_routes.wire(app, lambda h: _authed(adapter, h), PREFIX)
     display_routes.wire(app, lambda h: _authed(adapter, h), PREFIX)
+    if accounts_browser.enabled():
+        accounts_routes.wire(app, lambda h: _authed(adapter, h), PREFIX)
     if WIRED_KEY not in app:
         app[WIRED_KEY] = True
         start, stop = _start_keepalive(publish)

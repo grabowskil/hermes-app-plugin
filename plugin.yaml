@@ -2,7 +2,7 @@ manifest_version: 2
 name: hermes_app
 label: Hermes App
 kind: platform
-version: 2.16.0
+version: 2.17.0
 description: >
   Server side of the Hermes iOS app. Stores gateway and cron notices (a no_agent cron run also becomes
   a chat session in state.db; a cron notice carries the session of its run; a cron session you reply in becomes a session of the replying platform), serves them with
@@ -11,6 +11,8 @@ description: >
   a pairing QR code (hermes app pair). The app_board_publish tool and board skill let Hermes compose the app's Playground board (served at /board). Site credentials are API keys, OAuth tokens (Google, eBay and other providers, listed at /sites/providers) or cookie logins.
   Lists, follows, continues and starts local Claude Code sessions (agent sessions under /agents, run through the claude CLI on the host).
   Optionally shows and controls the host Mac's screen (display routes under /display, off unless HERMES_APP_DISPLAY=1).
+  Optionally signs in to web accounts through a connected Bitwarden account, keeps one signed-in browser and asks for
+  confirmations with the app_confirm tool (off unless HERMES_APP_ACCOUNTS=1; needs the bw CLI and Chrome).
   Receives no inbound messages. Makes network calls only to sites you add (login checks, OAuth token
   exchange). May start a local Chrome on the host for host logins.
   Sets Hermes' time zone (and re-anchors recurring cron jobs) when the app reports a new one.
@@ -38,9 +40,14 @@ optional_env:
     description: "set to 1 to let the app show and control this Mac's screen; needs Xcode Command Line Tools"
     prompt: "Host display"
     password: false
+  - name: HERMES_APP_ACCOUNTS
+    description: "set to 1 for shared logins (Bitwarden), a signed-in browser and confirmations in the app"
+    prompt: "Account access"
+    password: false
 capabilities:
   provides_tools:
     - app_board_publish
+    - app_confirm
   provides_hooks:
     - pre_llm_call
     - pre_api_request
