@@ -116,6 +116,10 @@ actions:
 The app replaces `{item}` with the shared item (title and URL, or the text) and appends the user's
 instructions, if any, after a blank line.
 
+## Accounts (vault, browser, confirmations)
+
+Off unless `HERMES_APP_ACCOUNTS=1`. The agent can sign in to websites: it fills passwords from a Bitwarden vault (a second account that sees one shared collection), keeps a persistent browser profile signed in, and asks before it spends money. Needs the Bitwarden CLI (`brew install bitwarden-cli`). Routes live under `/app/v1/vault`, and the `app_confirm` tool asks for approval. No route returns a secret. Setup and limits: `docs/plugin.md`, Accounts.
+
 ## Voice
 
 The voice routes wrap two Hermes tools, `tools.voice_mode.transcribe_recording` and `tools.tts_tool.text_to_speech_tool`.
@@ -185,6 +189,7 @@ What a user should know before installing (Hermes catalog rule 13):
 - Writes uploads to `~/.hermes/uploads/`. Voice requests write audio to the system temp folder for the length of one request.
 - Stores notices and device tokens in `~/.hermes/hermes_app/` (`notices.jsonl`, `devices.json`, `widget_devices.json`; override the folder with `HERMES_APP_DATA_DIR`).
 - Keeps the agent's todo lists in memory.
+- Accounts (off unless `HERMES_APP_ACCOUNTS=1`): runs the Bitwarden CLI (`bw`) and a Chrome profile with DevTools on loopback (`HERMES_APP_BROWSER_PORT`, default 9333). Keeps the API key and the Hermes master password in a 0600 file under `HERMES_APP_DATA_DIR`. Makes network calls only to the Bitwarden server you set and to the sites the agent opens.
 - Host display (off unless `HERMES_APP_DISPLAY=1`): starts a local helper that captures the screen and posts clicks and keys. It compiles the helper with `swiftc` and makes no network calls for it.
 - The plugin itself makes no network calls, runs no shell commands, starts no background processes, sends no telemetry.
   Voice requests run Hermes's speech tools, which call the speech-to-text and text-to-speech providers you configure

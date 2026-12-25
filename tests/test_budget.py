@@ -12,6 +12,7 @@ def _clear(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     budget._modes.clear()
     budget._counts.clear()
+    budget._account_turns.clear()
     budget._limits = None
 
 
@@ -97,3 +98,13 @@ def test_counters_capped():
     for i in range(budget.CAP + 20):
         call(turn=f"t{i}")
     assert len(budget._counts) == budget.CAP
+
+
+def test_account_turn_gets_the_deep_limits():
+    assert call("browser_vault") is None
+    for _ in range(12):
+        assert call("browser_exec") is None
+    assert call("browser_exec")["action"] == "block"
+    for _ in range(4):
+        assert call("browser_exec", turn="t2") is None  # other turns keep the quick limit
+    assert call("browser_exec", turn="t2")["action"] == "block"

@@ -26,10 +26,12 @@ LIMITS = {
 NOTE = "[Budget reached: answer now with what you have, or ask the user one question.]"
 CAP = 200  # counters and modes kept; the oldest insertion is dropped first
 WEB_TOOLS = frozenset({"web_search", "web_extract"})
+ACCOUNT_TOOLS = frozenset({"browser_vault", "app_confirm"})  # a turn that uses one gets the deep limits
 
 _lock = threading.Lock()
 _modes: dict[str, str] = {}
 _counts: dict[tuple[str, str], list[int]] = {}  # (session, turn) -> [calls, web calls]
+_account_turns: dict[tuple[str, str], None] = {}  # turns inside a web account
 _limits: dict[str, dict[str, int]] | None = None
 
 
@@ -84,7 +86,14 @@ def get_mode(session_id: str) -> str:
         return _modes.get(session_id, DEFAULT_MODE)
 
 
+def _turn_limits(key: tuple[str, str], mode: str) -> dict[str, int]:
+    """The mode's limits; a quick turn that signs in or asks for a confirmation needs the deep ones."""
+    return _limits_for("deep" if key in _account_turns else mode)
+
+
 def _is_web(tool_name: str) -> bool:
+    if tool_name in ACCOUNT_TOOLS:
+        return False
     return tool_name in WEB_TOOLS or tool_name.startswith("browser_")
 
 
@@ -108,7 +117,12 @@ def on_pre_tool_call(**kwargs):
             return None
         tool_name = kwargs.get("tool_name")
         web = isinstance(tool_name, str) and _is_web(tool_name)
-        limits = _limits_for(mode)
+        if tool_name in ACCOUNT_TOOLS:
+            with _lock:
+                while len(_account_turns) >= CAP:
+                    del _account_turns[next(iter(_account_turns))]
+                _account_turns[key] = None
+        limits = _turn_limits(key, mode)
         with _lock:
             counts = _counts.get(key)
             if counts is None:
@@ -136,7 +150,7 @@ def on_transform_tool_result(**kwargs):
         mode = get_mode(key[0])
         if mode == UNLIMITED:
             return None
-        soft = _limits_for(mode)["soft"]
+        soft = _turn_limits(key, mode)["soft"]
         with _lock:
             counts = _counts.get(key)
             calls = counts[0] if counts else 0
