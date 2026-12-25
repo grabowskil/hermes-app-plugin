@@ -210,8 +210,8 @@ def test_capabilities(fake_browser, monkeypatch):
         return r.status, await r.json()
 
     base = ["notices", "devices", "upload", "search", "todos", "sites", "site_manage", "activity", "site_providers",
-            "stats", "files", "share_actions", "model_options", "board", "agents"]
-    expect = {"plugin": "hermes_app", "version": "2.14.0", "min_app": "1.0"}
+            "stats", "files", "share_actions", "model_options", "board", "agents", "timezone"]
+    expect = {"plugin": "hermes_app", "version": "2.16.0", "min_app": "1.0"}
     assert _run(go) == (200, {**expect, "features": base + ["host_login"]})
     fake_browser.is_available = False
     assert _run(go) == (200, {**expect, "features": base})
