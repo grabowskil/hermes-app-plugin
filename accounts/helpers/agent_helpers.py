@@ -1,4 +1,4 @@
-# hermes_app agent_helpers v1
+# hermes_app agent_helpers v3
 """Text-first page helpers for browser_exec (copied into the exec workspace by the hermes_app plugin).
 
 open_page, outline, click, fill, choose, read, capture_json, dismiss_cookies, blocked. They read the page
@@ -13,7 +13,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from browser_harness.helpers import (  # noqa: E402
-    cdp, click_at_xy, ensure_real_tab, goto_url, js, type_text, wait_for_load, wait_for_network_idle)
+    cdp, click_at_xy, current_tab, ensure_real_tab, goto_url, js, list_tabs, type_text, wait_for_load,
+    wait_for_network_idle)
+from browser_harness.helpers import fill_input as _fill_input, new_tab as _new_tab
 
 NOTES_MAX = 4000
 
@@ -136,6 +138,7 @@ H.find = function(spec, keep) {
   const n = c.map(e => [e, H.name(e).toLowerCase()]);
   const hit = n.find(x => x[1] === q) || n.find(x => x[1].includes(q));
   if (hit) return hit[0];
+  if (/^[#.\[]|[>\]]/.test(spec)) { try { const s = H.all(document, spec).find(x => !keep || keep(x)); if (s) return s; } catch (_) {} }
   if (keep) return null;
   let best = null;  // plain element whose own text matches
   H.all(document, '*').forEach(e => {
@@ -192,35 +195,85 @@ def _site_notes(url):
     return ""
 
 
+def _close_twins(url):
+    """Close other tabs on the same host: browser_vault fills the first one it finds, which may be an old one."""
+    if not _host(url):
+        return
+    try:
+        here = current_tab().get("targetId")
+    except Exception:
+        here = None
+    for tab in list_tabs(include_chrome=False):
+        if tab.get("targetId") != here and _host(tab.get("url")) == _host(url):
+            try:
+                cdp("Target.closeTarget", targetId=tab["targetId"])
+            except Exception:
+                pass
+
+
+def new_tab(url="about:blank"):
+    """Open url in a tab; a tab already on that host is reused."""
+    try:
+        if _host(url) and _host(current_tab().get("url")) == _host(url):
+            _close_twins(url)
+            _awake()
+            goto_url(url)
+            return current_tab()["targetId"]
+    except Exception:
+        pass
+    _close_twins(url)
+    tab = _new_tab(url)
+    _awake()
+    return tab
+
+
+def fill_input(selector, text, clear_first=True, timeout=0.0):
+    """The stock helper, made to work in a background window."""
+    _awake()
+    return _fill_input(selector, text, clear_first=clear_first, timeout=timeout)
+
+
 def open_page(url):
     """Navigate the current tab to url, wait for it to settle, print site notes and the outline."""
     ensure_real_tab()
+    _close_twins(url)
+    _awake()
     goto_url(url)
     wait_for_load(15)
     wait_for_network_idle(4, 400)
     notes = _site_notes(js("location.href")) or _site_notes(url)
     if notes.strip():
         print("SITE NOTES:\n" + notes.strip() + "\n")
-    outline()
+    print(outline())
 
 
 def outline(limit=80):
-    """Print the visible interactive elements as numbered lines: ref role "name" state."""
+    """The visible interactive elements as numbered lines, returned as text: ref role "name" state."""
     r = _hx("""
       const els = H.list().map(e => [H.inView(e) ? 0 : 1, H.id(e), e]);
       els.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
       return {url: location.href, title: document.title, total: els.length,
               lines: els.slice(0, %d).map(x => [x[0], x[1], H.role(x[2]), H.name(x[2]), H.state(x[2])])};
     """ % int(limit))
-    print(f"{r['url']} | {r['title']} | {r['total']} elements")
+    out = [f"{r['url']} | {r['title']} | {r['total']} elements"]
     off = False
     for far, ref, role, name, state in r["lines"]:
         if far and not off:
-            print("-- offscreen --")
+            out.append("-- offscreen --")
             off = True
-        print(f"{ref} {role} {json.dumps(name, ensure_ascii=False)}" + (f" {state}" if state else ""))
+        out.append(f"{ref} {role} {json.dumps(name, ensure_ascii=False)}" + (f" {state}" if state else ""))
     if r["total"] > limit:
-        print(f"... +{r['total'] - limit} more (outline(limit={r['total']}))")
+        out.append(f"... +{r['total'] - limit} more (outline(limit={r['total']}))")
+    return "\n".join(out)
+
+
+def _awake():
+    """Show the agent's tab (the user may take over there) and let key events work in a background window."""
+    try:
+        cdp("Target.activateTarget", targetId=current_tab()["targetId"])
+        cdp("Emulation.setFocusEmulationEnabled", enabled=True)
+    except Exception:
+        pass
 
 
 def _spec(ref_or_text):
@@ -235,7 +288,8 @@ _BUY = (r"place (your )?order|submit order|confirm (and pay|order|purchase|payme
 
 
 def click(ref_or_text):
-    """Click an element by outline number or visible text (DOM events first, then a CDP click)."""
+    """Click an element by outline number, visible text or CSS selector, then wait for the page to settle."""
+    _awake()
     by_name = re.search(_BUY, str(ref_or_text), re.I) is not None
     r = _hx("""
       const e = H.find(%s);
@@ -253,13 +307,16 @@ def click(ref_or_text):
         return False
     if r["mode"] == "xy":
         click_at_xy(r["x"], r["y"])
-    time.sleep(0.4)
+    time.sleep(0.3)
+    wait_for_load(10)
+    wait_for_network_idle(3, 300)
     print(f"clicked {r['d']} ({r['mode']}) -> {js('location.href')}")
     return True
 
 
 def fill(ref_or_label, text):
-    """Type text into an input by outline number or label; refuses password, card and code fields."""
+    """Type text into an input by outline number, label or CSS selector; refuses password, card and code fields."""
+    _awake()
     r = _hx("""
       const e = H.find(%s, x => ['INPUT', 'TEXTAREA'].includes(x.tagName) || x.isContentEditable);
       if (!e) return {error: 'no such input (the page may have changed: run outline())'};
@@ -317,7 +374,7 @@ def choose(ref, option):
 
 
 def read(selector=None, limit=6000):
-    """Print the main content as compact text (tables as pipe rows, nav, footer and cookie banners dropped)."""
+    """The main content as compact text, returned (tables as pipe rows, nav, footer and cookie banners dropped)."""
     r = _hx("""
       const BANNER = /(^|[\\s_-])(cookie|cookies|consent|gdpr|cmp|onetrust|usercentrics|didomi)([\\s_-]|$)/i;
       const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'TEMPLATE', 'NAV', 'FOOTER', 'HEAD', 'SELECT']);
@@ -360,10 +417,9 @@ def read(selector=None, limit=6000):
       return {text: text, title: document.title};
     """ % json.dumps(selector))
     if r.get("error"):
-        print(r["error"])
-        return
+        return r["error"]
     text, limit = r["text"], int(limit)
-    print(text[:limit] + (f"\n[+{len(text) - limit} chars; read(selector, limit=...)]" if len(text) > limit else ""))
+    return (text[:limit] + (f"\n[+{len(text) - limit} chars; read(selector, limit=...)]" if len(text) > limit else ""))
 
 
 def capture_json(url_part, action=None, timeout=10):

@@ -26,7 +26,9 @@ LIMITS = {
 NOTE = "[Budget reached: answer now with what you have, or ask the user one question.]"
 CAP = 200  # counters and modes kept; the oldest insertion is dropped first
 WEB_TOOLS = frozenset({"web_search", "web_extract"})
-ACCOUNT_TOOLS = frozenset({"browser_vault", "app_confirm"})  # a turn that uses one gets the deep limits
+ACCOUNT_TOOLS = frozenset({"browser_vault", "app_confirm"})  # a turn that uses one gets ACCOUNT_LIMITS
+ACCOUNT_SKILL = "accounts"  # so does a turn that loads this skill
+ACCOUNT_LIMITS = {"soft": 40, "hard": 60, "web": 40}
 
 _lock = threading.Lock()
 _modes: dict[str, str] = {}
@@ -87,8 +89,13 @@ def get_mode(session_id: str) -> str:
 
 
 def _turn_limits(key: tuple[str, str], mode: str) -> dict[str, int]:
-    """The mode's limits; a quick turn that signs in or asks for a confirmation needs the deep ones."""
-    return _limits_for("deep" if key in _account_turns else mode)
+    """The mode's limits, or the roomier ones for a turn that works inside a web account."""
+    return ACCOUNT_LIMITS if key in _account_turns else _limits_for(mode)
+
+
+def _is_account_call(tool_name, args) -> bool:
+    return tool_name in ACCOUNT_TOOLS or (
+        tool_name == "skill_view" and isinstance(args, dict) and args.get("name") == ACCOUNT_SKILL)
 
 
 def _is_web(tool_name: str) -> bool:
@@ -117,7 +124,7 @@ def on_pre_tool_call(**kwargs):
             return None
         tool_name = kwargs.get("tool_name")
         web = isinstance(tool_name, str) and _is_web(tool_name)
-        if tool_name in ACCOUNT_TOOLS:
+        if _is_account_call(tool_name, kwargs.get("args")):
             with _lock:
                 while len(_account_turns) >= CAP:
                     del _account_turns[next(iter(_account_turns))]

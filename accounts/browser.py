@@ -56,7 +56,10 @@ def launch_args(profile=None) -> list:
     """Chrome arguments: own profile, CDP on loopback, real keychain, no first-run or default-browser prompts."""
     return [f"--user-data-dir={profile or profile_dir()}", f"--remote-debugging-port={port()}",
             "--remote-debugging-address=127.0.0.1", "--no-first-run", "--no-default-browser-check",
-            "--disable-save-password-bubble", "--disable-session-crashed-bubble", "about:blank"]
+            "--disable-save-password-bubble", "--disable-session-crashed-bubble",
+            # The window stays behind others: keep its timers and rendering running.
+            "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
+            "--disable-renderer-backgrounding", "about:blank"]
 
 
 def _prefs(profile: Path) -> None:

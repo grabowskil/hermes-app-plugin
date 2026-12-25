@@ -100,11 +100,14 @@ def test_counters_capped():
     assert len(budget._counts) == budget.CAP
 
 
-def test_account_turn_gets_the_deep_limits():
+def test_account_turn_gets_its_own_limits():
     assert call("browser_vault") is None
-    for _ in range(12):
+    for _ in range(40):
         assert call("browser_exec") is None
     assert call("browser_exec")["action"] == "block"
+    assert budget.on_pre_tool_call(tool_name="skill_view", session_id=SID, turn_id="t3", args={"name": "accounts"}) is None
+    for _ in range(5):
+        assert call("browser_exec", turn="t3") is None
     for _ in range(4):
         assert call("browser_exec", turn="t2") is None  # other turns keep the quick limit
     assert call("browser_exec", turn="t2")["action"] == "block"
